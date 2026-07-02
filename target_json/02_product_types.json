@@ -1,0 +1,452 @@
+[
+  {
+    "product_type_id": 1,
+    "type_name": "engagement_ring",
+    "description": "Engagement Ring",
+    "label": "Engagement Ring",
+    "category_id": "10000000-0000-0000-0000-000000000011",
+    "visibility": "public",
+    "store_id": "00000000-0000-0000-0000-000000000001",
+    "status": "active"
+  },
+  {
+    "product_type_id": 2,
+    "type_name": "wedding_band",
+    "description": "Wedding Band",
+    "label": "Wedding Band",
+    "category_id": "10000000-0000-0000-0000-000000000011",
+    "visibility": "public",
+    "store_id": "00000000-0000-0000-0000-000000000001",
+    "status": "active"
+  },
+  {
+    "product_type_id": 3,
+    "type_name": "eternity_ring",
+    "description": "Eternity Ring",
+    "label": "Eternity Ring",
+    "category_id": "10000000-0000-0000-0000-000000000011",
+    "visibility": "public",
+    "store_id": "00000000-0000-0000-0000-000000000001",
+    "status": "active"
+  },
+  {
+    "product_type_id": 4,
+    "type_name": "cocktail_ring",
+    "description": "Cocktail Ring",
+    "label": "Cocktail Ring",
+    "category_id": "10000000-0000-0000-0000-000000000011",
+    "visibility": "public",
+    "store_id": "00000000-0000-0000-0000-000000000001",
+    "status": "active"
+  },
+  {
+    "product_type_id": 5,
+    "type_name": "solitaire_ring",
+    "description": "Solitaire Ring",
+    "label": "Solitaire Ring",
+    "category_id": "10000000-0000-0000-0000-000000000011",
+    "visibility": "public",
+    "store_id": "00000000-0000-0000-0000-000000000001",
+    "status": "active"
+  },
+  {
+    "product_type_id": 6,
+    "type_name": "stackable_ring",
+    "description": "Stackable Ring",
+    "label": "Stackable Ring",
+    "category_id": "10000000-0000-0000-0000-000000000011",
+    "visibility": "public",
+    "store_id": "00000000-0000-0000-0000-000000000001",
+    "status": "active"
+  },
+  {
+    "product_type_id": 7,
+    "type_name": "pendant",
+    "description": "Pendant",
+    "label": "Pendant",
+    "category_id": "10000000-0000-0000-0000-000000000012",
+    "visibility": "public",
+    "store_id": "00000000-0000-0000-0000-000000000001",
+    "status": "active"
+  },
+  {
+    "product_type_id": 8,
+    "type_name": "choker",
+    "description": "Choker",
+    "label": "Choker",
+    "category_id": "10000000-0000-0000-0000-000000000012",
+    "visibility": "public",
+    "store_id": "00000000-0000-0000-0000-000000000001",
+    "status": "active"
+  },
+  {
+    "product_type_id": 9,
+    "type_name": "princess_length",
+    "description": "Princess Length",
+    "label": "Princess Length",
+    "category_id": "10000000-0000-0000-0000-000000000012",
+    "visibility": "public",
+    "store_id": "00000000-0000-0000-0000-000000000001",
+    "status": "active"
+  },
+  {
+    "product_type_id": 10,
+    "type_name": "matinee_length",
+    "description": "Matinee Length",
+    "label": "Matinee Length",
+    "category_id": "10000000-0000-0000-0000-000000000012",
+    "visibility": "public",
+    "store_id": "00000000-0000-0000-0000-000000000001",
+    "status": "active"
+  },
+  {
+    "product_type_id": 11,
+    "type_name": "opera_length",
+    "description": "Opera Length",
+    "label": "Opera Length",
+    "category_id": "10000000-0000-0000-0000-000000000012",
+    "visibility": "public",
+    "store_id": "00000000-0000-0000-0000-000000000001",
+    "status": "active"
+  },
+  {
+    "product_type_id": 12,
+    "type_name": "rope_length",
+    "description": "Rope Length",
+    "label": "Rope Length",
+    "category_id": "10000000-0000-0000-0000-000000000012",
+    "visibility": "public",
+    "store_id": "00000000-0000-0000-0000-000000000001",
+    "status": "active"
+  },
+  {
+    "product_type_id": 13,
+    "type_name": "strand_necklace",
+    "description": "Strand Necklace",
+    "label": "Strand Necklace",
+    "category_id": "10000000-0000-0000-0000-000000000012",
+    "visibility": "public",
+    "store_id": "00000000-0000-0000-0000-000000000001",
+    "status": "active"
+  },
+  {
+    "product_type_id": 14,
+    "type_name": "station_necklace",
+    "description": "Station Necklace",
+    "label": "Station Necklace",
+    "category_id": "10000000-0000-0000-0000-000000000012",
+    "visibility": "public",
+    "store_id": "00000000-0000-0000-0000-000000000001",
+    "status": "active"
+  },
+  {
+    "product_type_id": 15,
+    "type_name": "bangle",
+    "description": "Bangle",
+    "label": "Bangle",
+    "category_id": "10000000-0000-0000-0000-000000000013",
+    "visibility": "public",
+    "store_id": "00000000-0000-0000-0000-000000000001",
+    "status": "active"
+  },
+  {
+    "product_type_id": 16,
+    "type_name": "tennis_bracelet",
+    "description": "Tennis Bracelet",
+    "label": "Tennis Bracelet",
+    "category_id": "10000000-0000-0000-0000-000000000013",
+    "visibility": "public",
+    "store_id": "00000000-0000-0000-0000-000000000001",
+    "status": "active"
+  },
+  {
+    "product_type_id": 17,
+    "type_name": "charm_bracelet",
+    "description": "Charm Bracelet",
+    "label": "Charm Bracelet",
+    "category_id": "10000000-0000-0000-0000-000000000013",
+    "visibility": "public",
+    "store_id": "00000000-0000-0000-0000-000000000001",
+    "status": "active"
+  },
+  {
+    "product_type_id": 18,
+    "type_name": "cuff_bracelet",
+    "description": "Cuff Bracelet",
+    "label": "Cuff Bracelet",
+    "category_id": "10000000-0000-0000-0000-000000000013",
+    "visibility": "public",
+    "store_id": "00000000-0000-0000-0000-000000000001",
+    "status": "active"
+  },
+  {
+    "product_type_id": 19,
+    "type_name": "link_bracelet",
+    "description": "Link Bracelet",
+    "label": "Link Bracelet",
+    "category_id": "10000000-0000-0000-0000-000000000013",
+    "visibility": "public",
+    "store_id": "00000000-0000-0000-0000-000000000001",
+    "status": "active"
+  },
+  {
+    "product_type_id": 20,
+    "type_name": "stud",
+    "description": "Stud",
+    "label": "Stud",
+    "category_id": "10000000-0000-0000-0000-000000000014",
+    "visibility": "public",
+    "store_id": "00000000-0000-0000-0000-000000000001",
+    "status": "active"
+  },
+  {
+    "product_type_id": 21,
+    "type_name": "drop_earring",
+    "description": "Drop Earring",
+    "label": "Drop Earring",
+    "category_id": "10000000-0000-0000-0000-000000000014",
+    "visibility": "public",
+    "store_id": "00000000-0000-0000-0000-000000000001",
+    "status": "active"
+  },
+  {
+    "product_type_id": 22,
+    "type_name": "hoop_earring",
+    "description": "Hoop Earring",
+    "label": "Hoop Earring",
+    "category_id": "10000000-0000-0000-0000-000000000014",
+    "visibility": "public",
+    "store_id": "00000000-0000-0000-0000-000000000001",
+    "status": "active"
+  },
+  {
+    "product_type_id": 23,
+    "type_name": "chandelier_earring",
+    "description": "Chandelier Earring",
+    "label": "Chandelier Earring",
+    "category_id": "10000000-0000-0000-0000-000000000014",
+    "visibility": "public",
+    "store_id": "00000000-0000-0000-0000-000000000001",
+    "status": "active"
+  },
+  {
+    "product_type_id": 24,
+    "type_name": "clip_on_earring",
+    "description": "Clip On Earring",
+    "label": "Clip On Earring",
+    "category_id": "10000000-0000-0000-0000-000000000014",
+    "visibility": "public",
+    "store_id": "00000000-0000-0000-0000-000000000001",
+    "status": "active"
+  },
+  {
+    "product_type_id": 25,
+    "type_name": "jacket_earring",
+    "description": "Jacket Earring",
+    "label": "Jacket Earring",
+    "category_id": "10000000-0000-0000-0000-000000000014",
+    "visibility": "public",
+    "store_id": "00000000-0000-0000-0000-000000000001",
+    "status": "active"
+  },
+  {
+    "product_type_id": 26,
+    "type_name": "brooch",
+    "description": "Brooch",
+    "label": "Brooch",
+    "category_id": "10000000-0000-0000-0000-000000000015",
+    "visibility": "public",
+    "store_id": "00000000-0000-0000-0000-000000000001",
+    "status": "active"
+  },
+  {
+    "product_type_id": 27,
+    "type_name": "cufflink",
+    "description": "Cufflink",
+    "label": "Cufflink",
+    "category_id": "10000000-0000-0000-0000-000000000016",
+    "visibility": "public",
+    "store_id": "00000000-0000-0000-0000-000000000001",
+    "status": "active"
+  },
+  {
+    "product_type_id": 28,
+    "type_name": "anklet",
+    "description": "Anklet",
+    "label": "Anklet",
+    "category_id": "10000000-0000-0000-0000-000000000017",
+    "visibility": "public",
+    "store_id": "00000000-0000-0000-0000-000000000001",
+    "status": "active"
+  },
+  {
+    "product_type_id": 29,
+    "type_name": "chain",
+    "description": "Chain",
+    "label": "Chain",
+    "category_id": "10000000-0000-0000-0000-000000000018",
+    "visibility": "public",
+    "store_id": "00000000-0000-0000-0000-000000000001",
+    "status": "active"
+  },
+  {
+    "product_type_id": 30,
+    "type_name": "tiara",
+    "description": "Tiara",
+    "label": "Tiara",
+    "category_id": "10000000-0000-0000-0000-000000000019",
+    "visibility": "public",
+    "store_id": "00000000-0000-0000-0000-000000000001",
+    "status": "active"
+  },
+  {
+    "product_type_id": 31,
+    "type_name": "collar_pin",
+    "description": "Collar Pin",
+    "label": "Collar Pin",
+    "category_id": "10000000-0000-0000-0000-000000000020",
+    "visibility": "public",
+    "store_id": "00000000-0000-0000-0000-000000000001",
+    "status": "active"
+  },
+  {
+    "product_type_id": 32,
+    "type_name": "tie_pin",
+    "description": "Tie Pin",
+    "label": "Tie Pin",
+    "category_id": "10000000-0000-0000-0000-000000000021",
+    "visibility": "public",
+    "store_id": "00000000-0000-0000-0000-000000000001",
+    "status": "active"
+  },
+  {
+    "product_type_id": 33,
+    "type_name": "manual_wind",
+    "description": "Manual Wind",
+    "label": "Manual Wind",
+    "category_id": "10000000-0000-0000-0000-000000000022",
+    "visibility": "public",
+    "store_id": "00000000-0000-0000-0000-000000000001",
+    "status": "active"
+  },
+  {
+    "product_type_id": 34,
+    "type_name": "automatic_wind",
+    "description": "Automatic Wind",
+    "label": "Automatic Wind",
+    "category_id": "10000000-0000-0000-0000-000000000022",
+    "visibility": "public",
+    "store_id": "00000000-0000-0000-0000-000000000001",
+    "status": "active"
+  },
+  {
+    "product_type_id": 35,
+    "type_name": "battery_quartz",
+    "description": "Battery Quartz",
+    "label": "Battery Quartz",
+    "category_id": "10000000-0000-0000-0000-000000000023",
+    "visibility": "public",
+    "store_id": "00000000-0000-0000-0000-000000000001",
+    "status": "active"
+  },
+  {
+    "product_type_id": 36,
+    "type_name": "solar_quartz",
+    "description": "Solar Quartz",
+    "label": "Solar Quartz",
+    "category_id": "10000000-0000-0000-0000-000000000023",
+    "visibility": "public",
+    "store_id": "00000000-0000-0000-0000-000000000001",
+    "status": "active"
+  },
+  {
+    "product_type_id": 37,
+    "type_name": "kinetic_quartz",
+    "description": "Kinetic Quartz",
+    "label": "Kinetic Quartz",
+    "category_id": "10000000-0000-0000-0000-000000000023",
+    "visibility": "public",
+    "store_id": "00000000-0000-0000-0000-000000000001",
+    "status": "active"
+  },
+  {
+    "product_type_id": 38,
+    "type_name": "smart_watch",
+    "description": "Smart Watch",
+    "label": "Smart Watch",
+    "category_id": "10000000-0000-0000-0000-000000000024",
+    "visibility": "public",
+    "store_id": "00000000-0000-0000-0000-000000000001",
+    "status": "active"
+  },
+  {
+    "product_type_id": 39,
+    "type_name": "pocket_watch",
+    "description": "Pocket Watch",
+    "label": "Pocket Watch",
+    "category_id": "10000000-0000-0000-0000-000000000025",
+    "visibility": "public",
+    "store_id": "00000000-0000-0000-0000-000000000001",
+    "status": "active"
+  },
+  {
+    "product_type_id": 40,
+    "type_name": "chronograph",
+    "description": "Chronograph",
+    "label": "Chronograph",
+    "category_id": "10000000-0000-0000-0000-000000000026",
+    "visibility": "public",
+    "store_id": "00000000-0000-0000-0000-000000000001",
+    "status": "active"
+  },
+  {
+    "product_type_id": 41,
+    "type_name": "grand_complication",
+    "description": "Grand Complication",
+    "label": "Grand Complication",
+    "category_id": "10000000-0000-0000-0000-000000000027",
+    "visibility": "public",
+    "store_id": "00000000-0000-0000-0000-000000000001",
+    "status": "active"
+  },
+  {
+    "product_type_id": 42,
+    "type_name": "bag",
+    "description": "Bag",
+    "label": "Bag",
+    "category_id": "10000000-0000-0000-0000-000000000028",
+    "visibility": "public",
+    "store_id": "00000000-0000-0000-0000-000000000001",
+    "status": "active"
+  },
+  {
+    "product_type_id": 43,
+    "type_name": "silk_scarf",
+    "description": "Silk Scarf",
+    "label": "Silk Scarf",
+    "category_id": "10000000-0000-0000-0000-000000000029",
+    "visibility": "public",
+    "store_id": "00000000-0000-0000-0000-000000000001",
+    "status": "active"
+  },
+  {
+    "product_type_id": 44,
+    "type_name": "belt",
+    "description": "Belt",
+    "label": "Belt",
+    "category_id": "10000000-0000-0000-0000-000000000030",
+    "visibility": "public",
+    "store_id": "00000000-0000-0000-0000-000000000001",
+    "status": "active"
+  },
+  {
+    "product_type_id": 45,
+    "type_name": "sunglasses",
+    "description": "Sunglasses",
+    "label": "Sunglasses",
+    "category_id": "10000000-0000-0000-0000-000000000031",
+    "visibility": "public",
+    "store_id": "00000000-0000-0000-0000-000000000001",
+    "status": "active"
+  }
+]

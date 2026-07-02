@@ -1,0 +1,167 @@
+#!/usr/bin/env node
+
+const fs = require("node:fs/promises");
+const path = require("node:path");
+const { spawnSync } = require("node:child_process");
+
+const SEP = "=".repeat(70);
+const DEFAULT_IDS_FILE = "product_ids";
+
+function formatElapsedMinutes(startTime) {
+  const elapsedMs = Date.now() - startTime;
+  return (elapsedMs / 60_000).toFixed(2);
+}
+
+function printLine(message) {
+  console.log(message);
+}
+
+function parseIdLine(line) {
+  const trimmed = line.trim();
+  if (trimmed.length === 0 || trimmed.startsWith("#")) {
+    return { kind: "ignored", raw: line };
+  }
+
+  const match = trimmed.match(/^(\d+)(?:\s+(done))?$/i);
+  if (!match) {
+    return { kind: "invalid", raw: line, value: trimmed };
+  }
+
+  return {
+    kind: "id",
+    raw: line,
+    productId: match[1],
+    isDone: Boolean(match[2]),
+  };
+}
+
+async function readProductIds(idsPath) {
+  const contents = await fs.readFile(idsPath, "utf8");
+  return contents
+    .split(/\r?\n/)
+    .map((line) => parseIdLine(line))
+    .filter((entry) => entry.kind === "id")
+    .map((entry) => ({ productId: entry.productId, isDone: entry.isDone }));
+}
+
+async function markProductIdDone(idsPath, productId) {
+  const contents = await fs.readFile(idsPath, "utf8");
+  const lines = contents.split(/\r?\n/);
+  let changed = false;
+
+  for (let index = 0; index < lines.length; index += 1) {
+    const entry = parseIdLine(lines[index]);
+    if (entry.kind !== "id" || entry.productId !== productId || entry.isDone) {
+      continue;
+    }
+
+    lines[index] = `${productId} done`;
+    changed = true;
+    break;
+  }
+
+  if (changed) {
+    await fs.writeFile(idsPath, `${lines.join("\n")}\n`, "utf8");
+  }
+
+  return changed;
+}
+
+function runScrap(scrapPath, productId) {
+  const result = spawnSync(process.execPath, [scrapPath, productId], {
+    stdio: "inherit",
+    cwd: path.dirname(scrapPath),
+    env: process.env,
+  });
+  return result.status ?? 0;
+}
+
+async function main() {
+  const rootDir = process.cwd();
+  const scriptDir = __dirname;
+  const idsFileName = process.argv[2] || DEFAULT_IDS_FILE;
+  const idsPath = path.isAbsolute(idsFileName)
+    ? idsFileName
+    : path.join(rootDir, idsFileName);
+  const scrapPath = path.join(scriptDir, "01_scrap");
+
+  const ids = await readProductIds(idsPath);
+  const pendingIds = ids.filter((entry) => !entry.isDone).map((entry) => entry.productId);
+  const alreadyDone = ids.length - pendingIds.length;
+  const total = pendingIds.length;
+  if (ids.length === 0) {
+    printLine("No product ids found in file. Exiting.");
+    process.exit(0);
+  }
+  if (total === 0) {
+    printLine("All product ids are already marked done. Exiting.");
+    process.exit(0);
+  }
+
+  const startTime = Date.now();
+  printLine("");
+  printLine(SEP);
+  printLine(`  scrap_product_ids: ${idsPath}`);
+  printLine(`  Pending count: ${total}`);
+  printLine(`  Already done: ${alreadyDone}`);
+  printLine(SEP);
+  printLine("");
+
+  let failed = 0;
+  let skippedInvalid = 0;
+  for (let index = 0; index < total; index += 1) {
+    const productId = pendingIds[index];
+    const doneCount = index + 1;
+
+    if (!/^\d+$/.test(productId)) {
+      printLine("");
+      printLine(SEP);
+      printLine(`  SKIP invalid product_id line: "${productId}"`);
+      printLine(SEP);
+      printLine(
+        `Done ${doneCount} / ${total}: Elapsed ${formatElapsedMinutes(startTime)} minutes`,
+      );
+      printLine("");
+      skippedInvalid += 1;
+      continue;
+    }
+
+    printLine("");
+    printLine(SEP);
+    printLine(`  product_id: ${productId}`);
+    printLine(SEP);
+    printLine("");
+
+    const exitCode = runScrap(scrapPath, productId);
+    if (exitCode !== 0) {
+      failed += 1;
+      printLine("");
+      printLine(`  ERROR: node scrap ${productId} exited with code ${exitCode}`);
+    } else {
+      await markProductIdDone(idsPath, productId);
+      printLine(`  Marked done in ${path.basename(idsPath)}: ${productId} done`);
+    }
+
+    printLine("");
+    printLine(
+      `Done ${doneCount} / ${total}: Elapsed ${formatElapsedMinutes(startTime)} minutes`,
+    );
+    printLine("");
+  }
+
+  printLine("");
+  printLine(SEP);
+  printLine(
+    `  Finished. Pending: ${total}, Scrap OK: ${total - failed - skippedInvalid}, Scrap failed: ${failed}, Skipped invalid: ${skippedInvalid}, Already done: ${alreadyDone}`,
+  );
+  printLine(
+    `  Total elapsed: ${formatElapsedMinutes(startTime)} minutes`,
+  );
+  printLine(SEP);
+  process.exit(failed > 0 ? 1 : 0);
+}
+
+main().catch((error) => {
+  console.error(error.message);
+  process.exit(1);
+});

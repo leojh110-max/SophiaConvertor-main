@@ -1,0 +1,295 @@
+#!/usr/bin/env node
+
+const fs = require("node:fs/promises");
+const fsSync = require("node:fs");
+const path = require("node:path");
+
+const VARIANTS_FILE = path.join("target_json", "05_variants.json");
+const OUTPUT_DIR = path.join("target_json", "05_variants");
+const ITEMS_PER_FILE = 50;
+
+function usage() {
+  console.error("Usage: node compress");
+  process.exit(1);
+}
+
+function writeChunk(stream, chunk) {
+  return new Promise((resolve, reject) => {
+    stream.write(chunk, "utf8", (error) => {
+      if (error) {
+        reject(error);
+        return;
+      }
+      resolve();
+    });
+  });
+}
+
+function closeWriter(writer) {
+  return new Promise((resolve, reject) => {
+    writer.end((error) => {
+      if (error) {
+        reject(error);
+        return;
+      }
+      resolve();
+    });
+  });
+}
+
+async function clearJsonFiles(dirPath) {
+  await fs.mkdir(dirPath, { recursive: true });
+  const entries = await fs.readdir(dirPath, { withFileTypes: true });
+
+  for (const entry of entries) {
+    if (entry.isFile() && entry.name.endsWith(".json")) {
+      await fs.unlink(path.join(dirPath, entry.name));
+    }
+  }
+}
+
+function createOutputFilePath(dirPath, fileIndex) {
+  const fileName = `${String(fileIndex).padStart(2, "0")}.json`;
+  return path.join(dirPath, fileName);
+}
+
+function minifyJsonText(jsonText) {
+  let inString = false;
+  let escaped = false;
+  let out = "";
+
+  for (const char of jsonText) {
+    if (inString) {
+      out += char;
+      if (escaped) {
+        escaped = false;
+      } else if (char === "\\") {
+        escaped = true;
+      } else if (char === "\"") {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (char === "\"") {
+      inString = true;
+      escaped = false;
+      out += char;
+      continue;
+    }
+
+    if (!/\s/.test(char)) {
+      out += char;
+    }
+  }
+
+  return out;
+}
+
+async function splitAndMinifyRootArray(inputPath, outputDirPath, itemsPerFile) {
+  const reader = fsSync.createReadStream(inputPath, { encoding: "utf8" });
+  let fileIndex = 0;
+  let writer = null;
+  let itemsInCurrentFile = 0;
+  let totalItems = 0;
+
+  let startedArray = false;
+  let finishedArray = false;
+  let inString = false;
+  let escaped = false;
+  let itemDepth = 0;
+  let itemMode = "";
+  let collecting = false;
+  let currentItem = "";
+
+  async function openNextFile() {
+    fileIndex += 1;
+    itemsInCurrentFile = 0;
+    const outputPath = createOutputFilePath(outputDirPath, fileIndex);
+    writer = fsSync.createWriteStream(outputPath, { encoding: "utf8" });
+    await writeChunk(writer, "[");
+  }
+
+  async function appendItem(itemText) {
+    // const minifiedItem = minifyJsonText(itemText);
+    const minifiedItem = itemText;
+
+    if (!writer || itemsInCurrentFile >= itemsPerFile) {
+      if (writer) {
+        await writeChunk(writer, "]\n");
+        await closeWriter(writer);
+      }
+      await openNextFile();
+    }
+
+    if (itemsInCurrentFile > 0) {
+      await writeChunk(writer, ",");
+    }
+    await writeChunk(writer, minifiedItem);
+    itemsInCurrentFile += 1;
+    totalItems += 1;
+  }
+
+  for await (const chunk of reader) {
+    for (const char of chunk) {
+      if (finishedArray) {
+        if (!/\s/.test(char)) {
+          throw new Error("Unexpected trailing content after root array.");
+        }
+        continue;
+      }
+
+      if (!startedArray) {
+        if (/\s/.test(char)) {
+          continue;
+        }
+        if (char !== "[") {
+          throw new Error("Root JSON must be an array.");
+        }
+        startedArray = true;
+        continue;
+      }
+
+      if (collecting) {
+        if (itemMode === "primitive") {
+          if (char === ",") {
+            collecting = false;
+            await appendItem(currentItem);
+            currentItem = "";
+            continue;
+          }
+          if (char === "]") {
+            collecting = false;
+            await appendItem(currentItem);
+            currentItem = "";
+            finishedArray = true;
+            continue;
+          }
+          if (!/\s/.test(char)) {
+            currentItem += char;
+          }
+          continue;
+        }
+
+        currentItem += char;
+
+        if (inString) {
+          if (escaped) {
+            escaped = false;
+          } else if (char === "\\") {
+            escaped = true;
+          } else if (char === "\"") {
+            inString = false;
+            if (itemMode === "string") {
+              collecting = false;
+              await appendItem(currentItem);
+              currentItem = "";
+            }
+          }
+          continue;
+        }
+
+        if (char === "\"") {
+          inString = true;
+          escaped = false;
+          continue;
+        }
+
+        if (itemMode === "complex") {
+          if (char === "{" || char === "[") {
+            itemDepth += 1;
+            continue;
+          }
+
+          if (char === "}" || char === "]") {
+            itemDepth -= 1;
+            if (itemDepth < 0) {
+              throw new Error("Invalid JSON structure while reading items.");
+            }
+            if (itemDepth === 0) {
+              collecting = false;
+              await appendItem(currentItem);
+              currentItem = "";
+            }
+          }
+        }
+        continue;
+      }
+
+      if (/\s/.test(char) || char === ",") {
+        continue;
+      }
+
+      if (char === "]") {
+        finishedArray = true;
+        continue;
+      }
+
+      collecting = true;
+      currentItem = char;
+      if (char === "{" || char === "[") {
+        itemMode = "complex";
+        itemDepth = 1;
+        inString = false;
+        escaped = false;
+      } else if (char === "\"") {
+        itemMode = "string";
+        itemDepth = 0;
+        inString = true;
+        escaped = false;
+      } else {
+        itemMode = "primitive";
+        itemDepth = 0;
+        inString = false;
+        escaped = false;
+      }
+    }
+  }
+
+  if (!startedArray) {
+    throw new Error("Input file is empty or invalid JSON.");
+  }
+  if (collecting || (itemMode === "complex" && itemDepth !== 0)) {
+    throw new Error("Unexpected end of file while reading an item.");
+  }
+  if (!finishedArray) {
+    throw new Error("Root JSON array was not properly closed.");
+  }
+
+  if (writer) {
+    await writeChunk(writer, "]\n");
+    await closeWriter(writer);
+  } else {
+    await openNextFile();
+    await writeChunk(writer, "]\n");
+    await closeWriter(writer);
+  }
+
+  return { totalItems, fileCount: fileIndex };
+}
+
+async function main() {
+  if (process.argv.length !== 2) {
+    usage();
+  }
+
+  const variantsPath = path.resolve(process.cwd(), VARIANTS_FILE);
+  const outputDirPath = path.resolve(process.cwd(), OUTPUT_DIR);
+
+  await clearJsonFiles(outputDirPath);
+  const result = await splitAndMinifyRootArray(
+    variantsPath,
+    outputDirPath,
+    ITEMS_PER_FILE,
+  );
+
+  console.log(`Source: ${variantsPath}`);
+  console.log(`Created files: ${result.fileCount}`);
+  console.log(`Total items: ${result.totalItems}`);
+  console.log(`Output dir: ${outputDirPath}`);
+}
+
+main().catch((error) => {
+  console.error(`Compress failed: ${error.message}`);
+  process.exit(1);
+});

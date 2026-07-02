@@ -1,0 +1,833 @@
+#!/usr/bin/env node
+// It is a script to scrape the product details from the Sophia Fiori website and save it to a JSON file.
+
+const fs = require("node:fs/promises");
+const path = require("node:path");
+const {
+  buildCorpusFromSophiaProduct,
+  resolveTaxonomyFromCorpus,
+  buildCategoryById,
+  enrichSeoKeywordsWithTaxonomy,
+} = require("./resolve_product_taxonomy.js");
+
+const VARIANT_FIELDS = [
+  "dimensions",
+  "display_price",
+  "display_regular_price",
+  "is_in_stock",
+  "is_purchasable",
+  "variation_description",
+  "variation_id",
+  "variation_is_active",
+  "variation_is_visible",
+  "weight",
+  "variation_gallery_images",
+];
+
+const ATTRIBUTE_KEYS = new Map([
+  ["Metal Type", "metal_type"],
+  ["Center Stone", "main_gem_type"],
+  ["Center Stone Shape", "main_gem_shape"],
+  ["Side Stone", "accent_gem_type"],
+]);
+const METAL_VALUES = new Map([
+  ["rose-gold", "Rose Gold"],
+  ["white-gold", "White Gold"],
+  ["yellow-gold", "Yellow Gold"],
+]);
+const SHAPES = [
+  "Round",
+  "Princess",
+  "Emerald",
+  "Oval",
+  "Pear",
+  "Marquise",
+  "Cushion",
+  "Heart",
+  "Asscher",
+  "Radiant",
+  "Trilliant",
+  "Baguette",
+  "Square",
+];
+const SIMPLE_GEMS = new Set([
+  "ruby",
+  "emerald",
+  "sapphire",
+  "tanzanite",
+  "amethyst",
+  "aquamarine",
+  "garnet",
+  "opal",
+  "peridot",
+  "topaz",
+  "morganite",
+  "alexandrite",
+]);
+
+function printUsageAndExit() {
+  console.error("Usage: node scrap <numeric_product_id> [test]");
+  process.exit(1);
+}
+
+function pick(source, fields) {
+  return fields.reduce((result, field) => {
+    result[field] = source && Object.prototype.hasOwnProperty.call(source, field)
+      ? source[field]
+      : null;
+    return result;
+  }, {});
+}
+
+function compactNameArray(items) {
+  if (!Array.isArray(items)) {
+    return [];
+  }
+
+  return items
+    .map((item) => item && item.name)
+    .filter((name) => typeof name === "string" && name.length > 0);
+}
+
+function formatResponseForUser(bodyText) {
+  try {
+    return JSON.stringify(JSON.parse(bodyText), null, 2);
+  } catch {
+    return bodyText;
+  }
+}
+
+async function readResponseBody(response) {
+  const bodyText = await response.text();
+  if (!bodyText) {
+    return { bodyText, bodyJson: null };
+  }
+
+  try {
+    return { bodyText, bodyJson: JSON.parse(bodyText) };
+  } catch {
+    return { bodyText, bodyJson: null };
+  }
+}
+
+async function readJsonArray(filePath) {
+  try {
+    const contents = await fs.readFile(filePath, "utf8");
+    const parsed = JSON.parse(contents);
+    if (!Array.isArray(parsed)) {
+      throw new Error("Expected a JSON array.");
+    }
+    return parsed;
+  } catch (error) {
+    if (error.code === "ENOENT") {
+      return [];
+    }
+    throw new Error(`Unable to read ${filePath}: ${error.message}`);
+  }
+}
+
+async function upsertSourceProduct(outputPath, product) {
+  const source = await readJsonArray(outputPath);
+  const sku = String(product.sku || "");
+  const existingIndex = source.findIndex((item) => String(item && item.sku) === sku);
+
+  if (existingIndex >= 0) {
+    source[existingIndex] = product;
+    return { source, action: "Updated", sku };
+  }
+
+  source.push(product);
+  return { source, action: "Added", sku };
+}
+
+function buildAttributeTaxonomyMap(attributes) {
+  if (!Array.isArray(attributes)) {
+    return new Map();
+  }
+
+  return new Map(
+    attributes
+      .filter((attribute) => attribute && attribute.name && attribute.taxonomy)
+      .map((attribute) => [attribute.name, attribute.taxonomy]),
+  );
+}
+
+function buildVariationParams(productId, productAttributes, variation) {
+  const taxonomyByName = buildAttributeTaxonomyMap(productAttributes);
+  const params = new URLSearchParams();
+  params.set("product_id", productId);
+
+  for (const attribute of variation.attributes || []) {
+    const taxonomy = taxonomyByName.get(attribute.name);
+    if (!taxonomy) {
+      throw new Error(`Missing product attribute taxonomy for variation attribute: ${attribute.name}`);
+    }
+
+    params.set(`attribute_${taxonomy}`, attribute.value);
+  }
+
+  return params;
+}
+
+function productUuidFromId(productId) {
+  const digits = String(productId || "").replace(/\D/g, "");
+  return `00000000-0000-0000-0000-${digits.padStart(12, "0").slice(-12)}`;
+}
+
+async function fileExists(filePath) {
+  try {
+    await fs.access(filePath);
+    return true;
+  } catch (error) {
+    if (error && error.code === "ENOENT") {
+      return false;
+    }
+    throw error;
+  }
+}
+
+async function downloadImageToFile(imageUrl, filePath) {
+  const response = await fetch(imageUrl, {
+    method: "GET",
+    headers: {
+      accept: "image/*,*/*;q=0.8",
+    },
+  });
+
+  if (!response.ok) {
+    throw new Error(`HTTP ${response.status}`);
+  }
+
+  const arrayBuffer = await response.arrayBuffer();
+  await fs.writeFile(filePath, Buffer.from(arrayBuffer));
+}
+
+async function downloadVariantImages(productId, variationGalleryImages) {
+  const productUuid = productUuidFromId(productId);
+  const productImageDir = path.resolve(process.cwd(), "seed_images", productUuid);
+  await fs.mkdir(productImageDir, { recursive: true });
+
+  for (const image of variationGalleryImages || []) {
+    const title = String(image && image.title ? image.title : "").trim();
+    if (!title) {
+      continue;
+    }
+
+    const outputPath = path.join(productImageDir, title);
+    const exists = await fileExists(outputPath);
+    if (exists) {
+      console.log(`Image exists, skipped: ${outputPath}`);
+      continue;
+    }
+
+    const primaryUrl = String(image && image.url ? image.url : "").trim();
+    const fallbackUrl = String(image && image.full_src ? image.full_src : "").trim();
+
+    if (!primaryUrl && !fallbackUrl) {
+      console.log(`No download URL for image title: ${title}`);
+      continue;
+    }
+
+    let downloaded = false;
+
+    if (primaryUrl) {
+      try {
+        await downloadImageToFile(primaryUrl, outputPath);
+        console.log(`Downloaded from url: ${outputPath}`);
+        downloaded = true;
+      } catch (error) {
+        console.log(`Primary url download failed for ${title}: ${error.message}`);
+      }
+    }
+
+    if (!downloaded && fallbackUrl) {
+      try {
+        await downloadImageToFile(fallbackUrl, outputPath);
+        console.log(`Downloaded from full_src: ${outputPath}`);
+        downloaded = true;
+      } catch (error) {
+        console.log(`Fallback full_src download failed for ${title}: ${error.message}`);
+      }
+    }
+
+    if (!downloaded) {
+      console.log(`Failed to download image: ${title}`);
+    }
+  }
+}
+
+function transformVariant(variant) {
+  const transformed = pick(variant, VARIANT_FIELDS);
+
+  transformed.variation_gallery_images = Array.isArray(variant.variation_gallery_images)
+    ? variant.variation_gallery_images
+      .map((image) => ({
+        title: image && image.title ? String(image.title).trim() : "",
+        url: image && image.url ? String(image.url).trim() : "",
+        full_src: image && image.full_src ? String(image.full_src).trim() : "",
+      }))
+      .filter((image) => image.title.length > 0)
+    : [];
+
+  return transformed;
+}
+
+function failTransform(message, details) {
+  console.error(JSON.stringify({
+    message,
+    details,
+  }, null, 2));
+  process.exit(1);
+}
+
+function stripHtml(description) {
+  return String(description || "")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function titleCaseWords(value) {
+  return String(value || "")
+    .split(/[-\s]+/)
+    .filter(Boolean)
+    .map((word) => `${word.charAt(0).toUpperCase()}${word.slice(1).toLowerCase()}`)
+    .join(" ");
+}
+
+function descriptionLines(description) {
+  return String(description || "")
+    .replace(/<\/li>/gi, "\n")
+    .replace(/<[^>]*>/g, " ")
+    .split(/\n+/)
+    .map((line) => line.replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+}
+
+function extractPurity(description) {
+  const match = String(description || "").match(/\b(10K|14K|18K|22K|24K)\b/i);
+  return match ? match[1].toUpperCase() : null;
+}
+
+function extractSku(description) {
+  const match = String(description || "").match(/\bSKU\s*#:\s*([A-Za-z0-9-]+)/i);
+  return match ? match[1] : "";
+}
+
+function extractShape(line) {
+  const normalized = String(line || "").toLowerCase();
+  return SHAPES.find((shape) => normalized.includes(shape.toLowerCase())) || null;
+}
+
+function normalizeStoneValue(attributeName, value, attributes) {
+  const key = ATTRIBUTE_KEYS.get(attributeName);
+  const prefix = key === "main_gem_type" ? "main" : "accent";
+  let normalizedValue = String(value || "").toLowerCase();
+
+  if (normalizedValue === "white-diamond-lab") {
+    normalizedValue = "lab-diamond";
+  }
+  if (normalizedValue === "lab-diamond") {
+    attributes[key] = "Diamond";
+    attributes[`${prefix}_diamond_type`] = "Lab Grown";
+    return;
+  }
+  
+  if (normalizedValue.endsWith("-diamond")) {
+    const color = normalizedValue.slice(0, -"-diamond".length);
+    attributes[key] = "Diamond";
+    attributes[`${prefix}_gem_color`] = titleCaseWords(color);
+    attributes[`${prefix}_diamond_type`] = "Natural";
+    return;
+  }
+
+  const parts = normalizedValue.split("-").filter(Boolean);
+  const gem = parts[parts.length - 1];
+  
+  if (!SIMPLE_GEMS.has(gem)) {
+    failTransform("Unsupported stone attribute value.", {
+      attribute: {
+        name: attributeName,
+        value,
+      },
+    });
+  }
+
+  attributes[key] = titleCaseWords(gem);
+
+  if (parts.length > 1) {
+    attributes[`${prefix}_gem_color`] = titleCaseWords(parts.slice(0, -1).join("-"));
+  }
+}
+
+function normalizeMetalValue(value, description) {
+  if (value === 'white-and-rose-gold')
+    value = 'white-gold';
+  const metal = METAL_VALUES.get(String(value || "").toLowerCase());
+
+  if (!metal) {
+    failTransform("Unsupported metal attribute value.", {
+      attribute: {
+        name: "Metal Type",
+        value,
+      },
+    });
+  }
+
+  const purity = extractPurity(description);
+
+  if (!purity) {
+    // failTransform("Could not find metal purity in variation_description.", {
+    //   value,
+    //   variation_description: description,
+    // });
+    return `14K ${metal}`;
+  }
+
+  return `${purity} ${metal}`;
+}
+
+function lineMatchesStone(line, prefix, attributes) {
+  const normalized = String(line || "").toLowerCase();
+  const gemType = String(attributes[`${prefix}_gem_type`] || "").toLowerCase();
+  const gemColor = String(attributes[`${prefix}_gem_color`] || "").toLowerCase();
+  const diamondType = String(attributes[`${prefix}_diamond_type`] || "").toLowerCase();
+
+  if (gemType && !normalized.includes(gemType)) {
+    return false;
+  }
+
+  if (gemColor && !normalized.includes(gemColor)) {
+    return false;
+  }
+
+  if (diamondType === "lab grown" && !normalized.includes("lab")) {
+    return false;
+  }
+
+  return Boolean(gemType);
+}
+
+function parseDiamondCt(value) {
+  if (value === null || value === undefined || value === "") {
+    return null;
+  }
+
+  const parsed = parseFloat(String(value).replace(/,/g, ""));
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function swapMainAccentDiamondCtIfNeeded(attributes) {
+  const main = parseDiamondCt(attributes.main_diamond_ct);
+  const accent = parseDiamondCt(attributes.accent_diamond_ct);
+
+  if (main === null || accent === null || main >= accent) {
+    return;
+  }
+
+  const tmp = attributes.main_diamond_ct;
+  attributes.main_diamond_ct = attributes.accent_diamond_ct;
+  attributes.accent_diamond_ct = tmp;
+}
+
+function applyDescriptionDerivedAttributes(attributes, description) {
+  const caratLines = descriptionLines(description)
+    .filter((line) => /\b\d+(?:\.\d+)?\s*(?:ct|cts|carat|carats)\b/i.test(line))
+    .filter((line) => !/\b(?:style|sku)\s*#/i.test(line));
+  const usedIndexes = new Set();
+
+  for (const prefix of ["main", "accent"]) {
+    let lineIndex = caratLines.findIndex((line, index) => (
+      !usedIndexes.has(index) && lineMatchesStone(line, prefix, attributes)
+    ));
+
+    if (lineIndex === -1) {
+      lineIndex = caratLines.findIndex((_, index) => !usedIndexes.has(index));
+    }
+
+    if (lineIndex === -1) {
+      continue;
+    }
+
+    usedIndexes.add(lineIndex);
+    const line = caratLines[lineIndex];
+    const caratMatch = line.match(/\b(\d+(?:\.\d+)?)\s*(?:ct|cts|carat|carats)\b/i);
+    const shape = extractShape(line);
+
+    if (caratMatch) {
+      attributes[`${prefix}_diamond_ct`] = caratMatch[1];
+    }
+
+    if (shape) {
+      attributes[`${prefix}_gem_shape`] = shape;
+    }
+  }
+}
+
+function transformVariantAttributes(variationAttributes, variationDescription) {
+  const attributes = {};
+
+  for (const attribute of variationAttributes || []) {
+    const key = ATTRIBUTE_KEYS.get(attribute.name);
+
+    if (!key) {
+      failTransform("Unsupported variation attribute name.", {
+        attribute,
+      });
+    }
+
+    if (key === "metal_type") {
+      attributes[key] = normalizeMetalValue(attribute.value, variationDescription);
+      continue;
+    }
+
+    if (key === "main_gem_shape") {
+      attributes[key] = extractShape(attribute.value);
+      continue;
+    }
+
+    normalizeStoneValue(attribute.name, attribute.value, attributes);
+  }
+
+  applyDescriptionDerivedAttributes(attributes, variationDescription);
+  swapMainAccentDiamondCtIfNeeded(attributes);
+
+  return attributes;
+}
+
+function buildVariantTags(attributes) {
+  const ignored = new Set(["main_diamond_ct", "accent_diamond_ct"]);
+  const tags = [];
+
+  for (const [key, value] of Object.entries(attributes)) {
+    if (ignored.has(key) || value === null || value === undefined || value === "") {
+      continue;
+    }
+
+    if (key === "metal_type") {
+      const match = String(value).match(/^(\d+K)\s+(.+)$/);
+      if (match) {
+        tags.push(match[1], match[2], value);
+      } else {
+        tags.push(value);
+      }
+      continue;
+    }
+
+    tags.push(String(value));
+  }
+
+  return [...new Set(tags)];
+}
+
+function uniqueStrings(values) {
+  return [...new Set(
+    values
+      .map((value) => String(value || "").trim())
+      .filter(Boolean),
+  )];
+}
+
+function skuWithIdFallback(sku, id) {
+  const normalizedSku = String(sku || "").trim();
+  if (normalizedSku.length > 0) {
+    return normalizedSku;
+  }
+  return String(id || "").trim();
+}
+
+function extractProductLevelSignatureTags(name, description) {
+  const text = `${String(name || "")} ${stripHtml(description)}`;
+  const tags = [];
+  const signatureRegex = /\b([A-Za-z0-9][A-Za-z0-9&'-]*)\s+Signature\b/gi;
+  const collectionRegex = /\b([A-Za-z0-9][A-Za-z0-9&'-]*)\s+Collection\b/gi;
+  let match;
+
+  while ((match = signatureRegex.exec(text)) !== null) {
+    tags.push(`${match[1]} Signature`);
+  }
+
+  while ((match = collectionRegex.exec(text)) !== null) {
+    tags.push(`${match[1]} Signature`);
+  }
+
+  return uniqueStrings(tags);
+}
+
+function normalizeComparableValue(value) {
+  return String(value || "").trim().toLowerCase();
+}
+
+function buildPrimaryVariantDefaults(productAttributes) {
+  const defaults = new Map();
+
+  for (const attribute of productAttributes || []) {
+    const name = String(attribute && attribute.name ? attribute.name : "").trim();
+    if (!name || !Array.isArray(attribute.terms)) {
+      continue;
+    }
+
+    const candidates = attribute.terms
+      .filter((term) => term && term.default === true)
+      .flatMap((term) => [term.name, term.slug])
+      .map(normalizeComparableValue)
+      .filter(Boolean);
+
+    if (candidates.length > 0) {
+      defaults.set(name, new Set(candidates));
+    }
+  }
+
+  return defaults;
+}
+
+function isPrimaryVariation(variationAttributes, primaryDefaults) {
+  if (!(primaryDefaults instanceof Map) || primaryDefaults.size === 0) {
+    return false;
+  }
+
+  const valuesByName = new Map(
+    (variationAttributes || [])
+      .filter((attribute) => attribute && attribute.name)
+      .map((attribute) => [attribute.name, normalizeComparableValue(attribute.value)]),
+  );
+
+  for (const [attributeName, defaultValues] of primaryDefaults.entries()) {
+    const variationValue = valuesByName.get(attributeName);
+    if (!variationValue || !defaultValues.has(variationValue)) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function transformSourceVariant(variation, variant, inheritedTags, isPrimary) {
+  const attributes = transformVariantAttributes(
+    variation.attributes,
+    variant.variation_description,
+  );
+  const variantId = String(variant.variation_id || variation.id || "").trim();
+  const derivedTags = uniqueStrings([
+    ...buildVariantTags(attributes),
+    ...inheritedTags,
+  ]);
+
+  return {
+    variant: {
+      price: variant.display_price === null || variant.display_price === undefined
+      ? ""
+      : String(variant.display_price),
+      attributes,
+      images: variant.variation_gallery_images.map((image) => image.title),
+      id: variantId,
+      sku: skuWithIdFallback(extractSku(variant.variation_description), variantId),
+      is_primary: Boolean(isPrimary),
+    },
+    derivedTags,
+  };
+}
+
+function transformSourceProduct(apiProduct, variants, variantTags, categories, productTypesRaw) {
+  const productId = String(apiProduct.id || "").trim();
+  const corpus = buildCorpusFromSophiaProduct(apiProduct);
+  const { category_id, product_type_id, productType } = resolveTaxonomyFromCorpus(
+    corpus,
+    categories,
+    productTypesRaw,
+  );
+  const categoryById = buildCategoryById(categories);
+  const productTags = uniqueStrings([
+    ...compactNameArray(apiProduct.tags),
+    ...extractProductLevelSignatureTags(apiProduct.name, apiProduct.description),
+    ...variantTags,
+  ]);
+  const seo_keywords = enrichSeoKeywordsWithTaxonomy(
+    productTags,
+    category_id,
+    productType,
+    categoryById,
+  );
+
+  return {
+    id: productId,
+    sku: skuWithIdFallback(apiProduct.sku, productId),
+    category_id,
+    product_type_id,
+    name: apiProduct.name || "",
+    description: stripHtml(apiProduct.description),
+    seo_keywords,
+    variants,
+  };
+}
+
+async function requestJson(url, options, requestLabel) {
+  let response;
+
+  try {
+    response = await fetch(url, options);
+  } catch (error) {
+    console.error(JSON.stringify({
+      message: `${requestLabel} request failed.`,
+      error: {
+        name: error.name,
+        message: error.message,
+      },
+    }, null, 2));
+    process.exit(1);
+  }
+
+  const { bodyText, bodyJson } = await readResponseBody(response);
+
+  if (!response.ok) {
+    console.error(formatResponseForUser(bodyText));
+    process.exit(1);
+  }
+
+  if (!bodyJson || typeof bodyJson !== "object" || Array.isArray(bodyJson)) {
+    console.error(formatResponseForUser(bodyText));
+    process.exit(1);
+  }
+
+  return bodyJson;
+}
+
+async function fetchVariantDetails(productId, product, variation) {
+  const url = "https://sophiafiori.com/?wc-ajax=get_variation";
+  const params = buildVariationParams(productId, product.attributes, variation);
+
+  for ([key, value] of params.entries()) {
+    if (value === null || value === undefined || value === "" || value === "null") {
+      console.error(JSON.stringify({
+        message: "Variation parameter is null, undefined, empty, or null.",
+        parameter: {
+          key,
+          value,
+        },
+      }, null, 2));
+      return null;
+    }
+  }
+  console.log(JSON.stringify({
+    request: "variant",
+    url,
+    parameters: Object.fromEntries(params.entries()),
+  }, null, 2));
+
+  const variant = await requestJson(url, {
+    method: "POST",
+    headers: {
+      accept: "application/json",
+      "content-type": "application/x-www-form-urlencoded",
+    },
+    body: params.toString(),
+  }, `Variant ${variation.id}`);
+
+  if (variant.variation_id !== variation.id) {
+    console.error(JSON.stringify({
+      message: "Variation ID mismatch.",
+      expected_variation_id: variation.id,
+      actual_variation_id: variant.variation_id,
+      parameters: Object.fromEntries(params.entries()),
+    }, null, 2));
+    return null;
+    // process.exit(1);
+  }
+
+  await downloadVariantImages(productId, variant.variation_gallery_images);
+  return transformVariant(variant);
+}
+
+async function main() {
+  const productId = process.argv[2];
+  const outputMode = process.argv[3];
+
+  if (![3, 4].includes(process.argv.length) || !/^\d+$/.test(productId) || (outputMode && outputMode !== "test")) {
+    printUsageAndExit();
+  }
+
+  if (typeof fetch !== "function") {
+    console.error("This script requires Node.js 18 or newer because it uses built-in fetch.");
+    process.exit(1);
+  }
+
+  const url = `https://sophiafiori.com/wp-json/wc/store/v1/products/${productId}`;
+
+  console.log(JSON.stringify({
+    request: "product",
+    url,
+    parameters: {
+      product_id: productId,
+    },
+  }, null, 2));
+
+  const bodyJson = await requestJson(url, {
+    method: "GET",
+    headers: {
+      accept: "application/json",
+    },
+  }, `Product ${productId}`);
+
+  const categoriesPath = path.join(process.cwd(), "target_json", "01_categories.json");
+  const productTypesPath = path.join(process.cwd(), "target_json", "02_product_types.json");
+  const categories = JSON.parse(await fs.readFile(categoriesPath, "utf8"));
+  const productTypesRaw = JSON.parse(await fs.readFile(productTypesPath, "utf8"));
+
+  const inheritedTags = uniqueStrings([
+    ...compactNameArray(bodyJson.categories),
+    ...compactNameArray(bodyJson.tags),
+  ]);
+  const primaryDefaults = buildPrimaryVariantDefaults(bodyJson.attributes);
+  const variants = [];
+  const variantTags = [];
+
+  for (const variation of bodyJson.variations || []) {
+    const variant = await fetchVariantDetails(productId, bodyJson, variation);
+    if (!variant) {
+      continue;
+    }
+    const transformed = transformSourceVariant(
+      variation,
+      variant,
+      inheritedTags,
+      isPrimaryVariation(variation.attributes, primaryDefaults),
+    );
+    variants.push(transformed.variant);
+    variantTags.push(...transformed.derivedTags);
+  }
+
+  const product = transformSourceProduct(bodyJson, variants, variantTags, categories, productTypesRaw);
+  let source = [product];
+  let outputPath;
+  let saveMessage = "Saved";
+
+  if (outputMode === "test") {
+    const outputDir = path.resolve(process.cwd(), "scrap_tests");
+    await fs.mkdir(outputDir, { recursive: true });
+    outputPath = path.join(outputDir, `source_${productId}.json`);
+  } else {
+    outputPath = path.resolve(process.cwd(), "source.json");
+    const result = await upsertSourceProduct(outputPath, product);
+    source = result.source;
+    saveMessage = `${result.action} sku ${result.sku} in`;
+  }
+
+  await fs.writeFile(
+    outputPath,
+    `${JSON.stringify(source, null, 2)}\n`,
+    "utf8",
+  );
+
+  console.log(`${saveMessage} ${outputPath}`);
+}
+
+main().catch((error) => {
+  console.error(JSON.stringify({
+    message: "Unexpected script error.",
+    error: {
+      name: error.name,
+      message: error.message,
+    },
+  }, null, 2));
+  process.exit(1);
+});

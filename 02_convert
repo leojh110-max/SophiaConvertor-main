@@ -1,0 +1,673 @@
+#!/usr/bin/env node
+
+const fs = require("node:fs/promises");
+const path = require("node:path");
+const crypto = require("node:crypto");
+
+const SOURCE_FILE = "source.json";
+const TARGET_DIR = "target_json";
+const CATEGORIES_FILE = "01_categories.json";
+const PRODUCT_TYPES_FILE = "02_product_types.json";
+const ATTRIBUTES_FILE = "03_product_type_attributes.json";
+const PRODUCTS_FILE = "04_products.json";
+const VARIANTS_FILE = "05_variants.json";
+const LOG_FILE = "convert.log";
+
+const STORE_ID = "00000000-0000-0000-0000-000000000001";
+const ASSET_TYPE_ID = 1;
+const BRAND_ID = 9;
+
+/** Markup on supply cost: selling_price = supply_cost * (1 + MARKUP_PERCENT / 100) */
+const MARKUP_PERCENT = 200;
+const SUPPLY_COST_RATIO = 1 / (1 + MARKUP_PERCENT / 100);
+
+const {
+  buildProductTypeLookup,
+  resolveCategoryIdFromProductFull,
+  resolveProductTypeIdFromProductFull,
+} = require("./resolve_product_taxonomy.js");
+
+/** Additional source-shaped products merged after `source.json` during conversion. */
+const EXTRA_SOURCE_PRODUCTS = [
+  {
+    id: "1",
+    sku: "Pendant-Chain",
+    category_id: "10000000-0000-0000-0000-000000000012",
+    product_type_id: 7,
+    name: "Pendant Chain",
+    description: "Pendant Chain",
+    seo_keywords: ["Jewelry", "Necklace", "Pendant", "Pendant"],
+    status: "inactive",
+    variants: [
+      {
+        id: "1",
+        sku: "18-Silver-Chain",
+        price: "25",
+        is_primary: false,
+        attributes: {
+          metal_type: "Silver",
+        },
+        images: ["Silver.jpg"],
+      },
+      {
+        id: "2",
+        sku: "20-Silver-Chain",
+        price: "25",
+        is_primary: false,
+        attributes: {
+          metal_type: "Silver",
+        },
+        images: ["Silver.jpg"],
+      },
+      {
+        id: "3",
+        sku: "22-Silver-Chain",
+        price: 40,
+        is_primary: false,
+        attributes: {
+          metal_type: "Silver",
+        },
+        images: ["Silver.jpg"],
+      },
+      {
+        id: "4",
+        sku: "18-14K-Yellow-Gold-Chain",
+        price: 195,
+        is_primary: false,
+        attributes: {
+          metal_type: "14K Yellow Gold",
+        },
+        images: ["Yellow_Gold.jpg"],
+      },
+      {
+        id: "5",
+        sku: "20-14K-Yellow-Gold-Chain",
+        price: 200,
+        is_primary: false,
+        attributes: {
+          metal_type: "14K Yellow Gold",
+        },
+        images: ["Yellow_Gold.jpg"],
+      },
+      {
+        id: "6",
+        sku: "22-14K-Yellow-Gold-Chain",
+        price: 230,
+        is_primary: false,
+        attributes: {
+          metal_type: "14K Yellow Gold",
+        },
+        images: ["Yellow_Gold.jpg"],
+      },
+      {
+        id: "7",
+        sku: "18-14K-White-Gold-Chain",
+        price: 195,
+        is_primary: false,
+        attributes: {
+          metal_type: "14K White Gold",
+        },
+        images: ["White_Gold.jpg"],
+      },
+      {
+        id: "8",
+        sku: "20-14K-White-Gold-Chain",
+        price: 200,
+        is_primary: false,
+        attributes: {
+          metal_type: "14K White Gold",
+        },
+        images: ["White_Gold.jpg"],
+      },
+      {
+        id: "9",
+        sku: "22-14K-White-Gold-Chain",
+        price: 230,
+        is_primary: false,
+        attributes: {
+          metal_type: "14K White Gold",
+        },
+        images: ["White_Gold.jpg"],
+      },
+      {
+        id: "10",
+        sku: "18-14K-Rose-Gold-Chain",
+        price: 195,
+        is_primary: false,
+        attributes: {
+          metal_type: "14K Rose Gold",
+        },
+        images: ["Rose_Gold.jpg"],
+      },
+      {
+        id: "11",
+        sku: "20-14K-Rose-Gold-Chain",
+        price: 200,
+        is_primary: false,
+        attributes: {
+          metal_type: "14K Rose Gold",
+        },
+        images: ["Rose_Gold.jpg"],
+      },
+      {
+        id: "12",
+        sku: "22-14K-Rose-Gold-Chain",
+        price: 230,
+        is_primary: false,
+        attributes: {
+          metal_type: "14K Rose Gold",
+        },
+        images: ["Rose_Gold.jpg"],
+      },
+    ],
+  },
+];
+
+let logPath = "";
+
+async function resetLog(filePath) {
+  logPath = filePath;
+  await fs.writeFile(logPath, "");
+}
+
+async function log(message = "") {
+  const line = `[${new Date().toISOString()}] ${message}`;
+  console.log(line);
+  await fs.appendFile(logPath, `${line}\n`);
+}
+
+async function readJson(filePath, fallback) {
+  try {
+    return JSON.parse(await fs.readFile(filePath, "utf8"));
+  } catch (error) {
+    if (error.code === "ENOENT" && fallback !== undefined) {
+      return fallback;
+    }
+    throw new Error(`Unable to read ${filePath}: ${error.message}`);
+  }
+}
+
+async function writeJson(filePath, value) {
+  await fs.writeFile(filePath, `${JSON.stringify(value, null, 2)}\n`);
+}
+
+async function sha256(filePath) {
+  const contents = await fs.readFile(filePath);
+  return crypto.createHash("sha256").update(contents).digest("hex");
+}
+
+function asString(value) {
+  return value === null || value === undefined ? "" : String(value).trim();
+}
+
+function splitTags(value) {
+  if (Array.isArray(value)) {
+    return value.map(asString).filter(Boolean);
+  }
+  return asString(value).split(",").map((item) => item.trim()).filter(Boolean);
+}
+
+function unique(items) {
+  const seen = new Set();
+  const result = [];
+  for (const item of items) {
+    const text = asString(item);
+    const key = text.toLowerCase();
+    if (text && !seen.has(key)) {
+      seen.add(key);
+      result.push(text);
+    }
+  }
+  return result;
+}
+
+function skuBasis(sku) {
+  const text = asString(sku);
+  const digits = text.replace(/\D/g, "");
+  const removed = text.length - digits.length;
+  return `${digits}${"9".repeat(removed)}` || "0";
+}
+
+function uuidFromSku(sku) {
+  const numeric = skuBasis(sku).padStart(12, "0").slice(-12);
+  return `00000000-0000-0000-0000-${numeric}`;
+}
+
+function numericIdFromSku(sku) {
+  const digits = asString(sku).replace(/\D/g, "");
+  return Number(digits || skuBasis(sku));
+}
+
+function filenameFromImage(value) {
+  const text = asString(value);
+  if (!text) return "";
+  const withoutQuery = text.split("?")[0].split("#")[0];
+  return path.posix.basename(decodeURIComponent(withoutQuery).replace(/\\/g, "/"));
+}
+
+function normalizeImages(images, productId) {
+  const values = Array.isArray(images) ? images : splitTags(images);
+  return unique(
+    values
+      .map(filenameFromImage)
+      .filter(Boolean)
+      .map((filename) => `${productId}/${filename}`),
+  );
+}
+
+function isAttrKey(key) {
+  return /^Attr\d+$/i.test(key);
+}
+
+function variantAttributes(attributes) {
+  return Object.fromEntries(
+    Object.entries(attributes || {}).filter(([key]) => !isAttrKey(key)),
+  );
+}
+
+function sourceProductUuid(product) {
+  return uuidFromSku(product.id || product.sku);
+}
+
+function productLevelStatusToActiveOrInactive(value) {
+  if (value === true) return "active";
+  if (value === false) return "inactive";
+  if (value === null || value === undefined) return "inactive";
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return value !== 0 ? "active" : "inactive";
+  }
+  const text = asString(value).toLowerCase();
+  if (!text) return "inactive";
+  if (["active", "enabled", "published", "true", "1", "yes", "on"].includes(text)) return "active";
+  if (["inactive", "disabled", "draft", "archived", "false", "0", "no", "off"].includes(text)) {
+    return "inactive";
+  }
+  return "active";
+}
+
+function productToTarget(product, categoryId, productTypeId) {
+  const productId = sourceProductUuid(product);
+  const record = {
+    id: productId,
+    sku: asString(product.sku),
+    name: asString(product.name),
+    asset_type_id: ASSET_TYPE_ID,
+    product_type_id: productTypeId,
+    brand_id: BRAND_ID,
+    category_id: categoryId,
+    store_id: STORE_ID,
+    description: asString(product.description),
+    seo_keywords: unique(splitTags(product.seo_keywords ?? product.tags)),
+  };
+  if (Object.prototype.hasOwnProperty.call(product, "status")) {
+    record.status = productLevelStatusToActiveOrInactive(product.status);
+  }
+  return record;
+}
+
+function collectExistingVariantKeys(variantGroups) {
+  const usedSkus = new Set();
+  const usedIds = new Set();
+
+  for (const group of variantGroups) {
+    for (const variant of group.product_variants || []) {
+      if (variant.sku) usedSkus.add(asString(variant.sku));
+      if (variant.variant_id !== undefined) usedIds.add(Number(variant.variant_id));
+    }
+  }
+
+  return { usedSkus, usedIds };
+}
+
+function uniqueVariantSku(originalSku, usedSkus, duplicateCounters) {
+  const sku = asString(originalSku);
+  if (!usedSkus.has(sku)) {
+    usedSkus.add(sku);
+    return sku;
+  }
+
+  const base = sku;
+  let next = duplicateCounters.get(base) || 0;
+  let candidate;
+  do {
+    next += 1;
+    duplicateCounters.set(base, next);
+    candidate = `${base}${String(next).padStart(3, "0")}`;
+  } while (usedSkus.has(candidate));
+
+  usedSkus.add(candidate);
+  return candidate;
+}
+
+function variantGroupToTarget(product, productTypeId, usedSkus, usedIds, duplicateCounters) {
+  const productId = sourceProductUuid(product);
+  const productVariants = (product.variants || []).map((variant) => {
+    let sku = uniqueVariantSku(variant.sku || variant.id, usedSkus, duplicateCounters);
+    let variantId = numericIdFromSku(variant.id || sku);
+
+    while (usedIds.has(variantId)) {
+      sku = uniqueVariantSku(variant.sku || variant.id, usedSkus, duplicateCounters);
+      variantId = numericIdFromSku(sku);
+    }
+    usedIds.add(variantId);
+
+    const sellingPrice = asString(variant.price);
+    const supplyCost = Number.isFinite(Number(sellingPrice))
+      ? (Number(sellingPrice) * SUPPLY_COST_RATIO).toFixed(2)
+      : "";
+
+    return {
+      variant_id: variantId,
+      sku,
+      name: asString(variant.name) || asString(product.name),
+      description: asString(variant.description),
+      selling_price: sellingPrice,
+      supply_cost: supplyCost,
+      is_primary: Boolean(variant.is_primary),
+      variant_attributes: variantAttributes(variant.attributes),
+      images: normalizeImages(variant.images, productId),
+    };
+  });
+
+  return {
+    product_id: productId,
+    product_variants: productVariants,
+  };
+}
+
+function removeVariantKeysFromGroup(group, usedSkus, usedIds) {
+  for (const variant of group.product_variants || []) {
+    usedSkus.delete(asString(variant.sku));
+    usedIds.delete(Number(variant.variant_id));
+  }
+}
+
+function buildTargets(sourceProducts, categories, productTypesRaw) {
+  const productTypes = buildProductTypeLookup(productTypesRaw, categories);
+  const products = [];
+  const variantGroups = [];
+  const usedSkus = new Set();
+  const usedIds = new Set();
+  const duplicateCounters = new Map();
+
+  for (const product of sourceProducts) {
+    const categoryId = resolveCategoryIdFromProductFull(product, categories, productTypesRaw);
+    const productTypeId = resolveProductTypeIdFromProductFull(
+      product,
+      categoryId,
+      productTypes,
+      productTypesRaw,
+      categories,
+    );
+    const convertedProduct = productToTarget(product, categoryId, productTypeId);
+    products.push(convertedProduct);
+
+    const convertedGroup = variantGroupToTarget(
+      product,
+      productTypeId,
+      usedSkus,
+      usedIds,
+      duplicateCounters,
+    );
+    variantGroups.push(convertedGroup);
+  }
+
+  return {
+    products,
+    variantGroups,
+  };
+}
+
+function validateSourceIdempotency(sourceProducts) {
+  const errors = [];
+  const rootIds = new Set();
+  const rootSkus = new Set();
+  const childIds = new Set();
+  const childSkus = new Set();
+  const allSkus = new Set();
+
+  for (const product of sourceProducts || []) {
+    const rootId = asString(product && product.id);
+    const rootSku = asString(product && product.sku);
+
+    if (rootIds.has(rootId)) errors.push(`Duplicate root id: ${rootId}`);
+    rootIds.add(rootId);
+
+    if (rootSkus.has(rootSku)) errors.push(`Duplicate root sku: ${rootSku}`);
+    rootSkus.add(rootSku);
+
+    if (allSkus.has(rootSku)) errors.push(`Duplicate root+child sku: ${rootSku}`);
+    allSkus.add(rootSku);
+
+    for (const variant of (product && product.variants) || []) {
+      const childId = asString(variant && variant.id);
+      const childSku = asString(variant && variant.sku);
+
+      if (childIds.has(childId)) errors.push(`Duplicate child id: ${childId}`);
+      childIds.add(childId);
+
+      if (childSkus.has(childSku)) errors.push(`Duplicate child sku: ${childSku}`);
+      childSkus.add(childSku);
+
+      if (allSkus.has(childSku)) errors.push(`Duplicate root+child sku: ${childSku}`);
+      allSkus.add(childSku);
+    }
+  }
+
+  return {
+    errors,
+    rootCount: rootIds.size,
+    rootSkuCount: rootSkus.size,
+    childCount: childIds.size,
+    childSkuCount: childSkus.size,
+    allSkuCount: allSkus.size,
+  };
+}
+
+function validateExtraRootKeysAgainstSource(sourceProducts, extraProducts) {
+  const errors = [];
+  const sourceRootIds = new Set();
+  const sourceRootSkus = new Set();
+  for (const product of sourceProducts || []) {
+    sourceRootIds.add(asString(product && product.id));
+    sourceRootSkus.add(asString(product && product.sku));
+  }
+  for (const product of extraProducts || []) {
+    const rootId = asString(product && product.id);
+    const rootSku = asString(product && product.sku);
+    if (sourceRootIds.has(rootId)) {
+      errors.push(`Extra product id collides with source: ${rootId}`);
+    }
+    if (sourceRootSkus.has(rootSku)) {
+      errors.push(`Extra product sku collides with source: ${rootSku}`);
+    }
+  }
+  return errors;
+}
+
+async function emptyTargetFileIfExists(filePath) {
+  try {
+    await fs.access(filePath);
+    await writeJson(filePath, []);
+  } catch (error) {
+    if (error.code !== "ENOENT") {
+      throw error;
+    }
+  }
+}
+
+function validateTargets(products, variantGroups) {
+  const errors = [];
+  const productIds = new Set();
+  const productSkus = new Set();
+  const productGroupIds = new Set();
+  const variantIds = new Set();
+  const variantSkus = new Set();
+  const imagePattern = /^00000000-0000-0000-0000-\d{12}\/[^/]+$/;
+
+  for (const product of products) {
+    if (productIds.has(product.id)) errors.push(`Duplicate product id: ${product.id}`);
+    productIds.add(product.id);
+    if (productSkus.has(product.sku)) errors.push(`Duplicate product sku: ${product.sku}`);
+    productSkus.add(product.sku);
+    if (!Array.isArray(product.seo_keywords)) {
+      errors.push(`Product ${product.sku} seo_keywords is not an array`);
+    }
+    for (const keyword of product.seo_keywords || []) {
+      if (!asString(keyword)) errors.push(`Invalid product seo_keyword: ${keyword}`);
+    }
+    
+  }
+
+  for (const group of variantGroups) {
+    if (productGroupIds.has(group.product_id)) errors.push(`Duplicate variant group product_id: ${group.product_id}`);
+    productGroupIds.add(group.product_id);
+
+    for (const variant of group.product_variants || []) {
+      if (variantIds.has(variant.variant_id)) errors.push(`Duplicate variant_id: ${variant.variant_id}`);
+      variantIds.add(variant.variant_id);
+      if (variantSkus.has(variant.sku)) errors.push(`Duplicate variant sku: ${variant.sku}`);
+      variantSkus.add(variant.sku);
+      if (!Array.isArray(variant.images)) errors.push(`Variant ${variant.sku} images is not an array`);
+
+      for (const key of Object.keys(variant.variant_attributes || {})) {
+        if (isAttrKey(key)) errors.push(`Variant ${variant.sku} variant_attributes contains ${key}`);
+      }
+      for (const image of variant.images || []) {
+        if (!imagePattern.test(image)) errors.push(`Invalid variant image path: ${image}`);
+      }
+    }
+  }
+
+  return {
+    errors,
+    productCount: products.length,
+    variantGroupCount: variantGroups.length,
+    variantCount: variantSkus.size,
+  };
+}
+
+async function logIdempotencyValidation(validation) {
+  await log("Source idempotency validation:");
+  await log(`- root id count: ${validation.rootCount}`);
+  await log(`- root sku count: ${validation.rootSkuCount}`);
+  await log(`- child id count: ${validation.childCount}`);
+  await log(`- child sku count: ${validation.childSkuCount}`);
+  await log(`- root+child sku count: ${validation.allSkuCount}`);
+  await log(`- error count: ${validation.errors.length}`);
+
+  for (const error of validation.errors.slice(0, 50)) {
+    await log(`  - ${error}`);
+  }
+  if (validation.errors.length > 50) {
+    await log(`  - ... ${validation.errors.length - 50} more errors`);
+  }
+}
+
+async function logValidation(validation) {
+  await log("Validation result:");
+  await log(`- product count: ${validation.productCount}`);
+  await log(`- variant group count: ${validation.variantGroupCount}`);
+  await log(`- variant count: ${validation.variantCount}`);
+  await log(`- error count: ${validation.errors.length}`);
+
+  for (const error of validation.errors.slice(0, 50)) {
+    await log(`  - ${error}`);
+  }
+  if (validation.errors.length > 50) {
+    await log(`  - ... ${validation.errors.length - 50} more errors`);
+  }
+}
+
+async function main() {
+  const rootDir = process.cwd();
+  await resetLog(path.resolve(rootDir, LOG_FILE));
+  await log("Convert started.");
+
+  if (process.argv.length !== 2) {
+    throw new Error("This script does not accept parameters. Run: node convert");
+  }
+
+  const sourcePath = path.resolve(rootDir, SOURCE_FILE);
+  const targetDir = path.resolve(rootDir, TARGET_DIR);
+  const categoriesPath = path.join(targetDir, CATEGORIES_FILE);
+  const productTypesPath = path.join(targetDir, PRODUCT_TYPES_FILE);
+  const attributesPath = path.join(targetDir, ATTRIBUTES_FILE);
+  const productsPath = path.join(targetDir, PRODUCTS_FILE);
+  const variantsPath = path.join(targetDir, VARIANTS_FILE);
+
+  await log(`Reading source: ${sourcePath}`);
+  const sourceHashBefore = await sha256(sourcePath);
+  const sourceProducts = await readJson(sourcePath, []);
+  if (!Array.isArray(sourceProducts)) {
+    throw new Error("source.json must be a JSON array.");
+  }
+  await log(`Loaded source products: ${sourceProducts.length}`);
+  const idempotencyValidation = validateSourceIdempotency(sourceProducts);
+  await logIdempotencyValidation(idempotencyValidation);
+  if (idempotencyValidation.errors.length > 0) {
+    throw new Error("Source idempotency validation failed.");
+  }
+
+  const extraIdempotency = validateSourceIdempotency(EXTRA_SOURCE_PRODUCTS);
+  await log("Extra catalog idempotency validation:");
+  await log(`- root id count: ${extraIdempotency.rootCount}`);
+  await log(`- error count: ${extraIdempotency.errors.length}`);
+  for (const error of extraIdempotency.errors.slice(0, 50)) {
+    await log(`  - ${error}`);
+  }
+  if (extraIdempotency.errors.length > 0) {
+    throw new Error("Extra catalog idempotency validation failed.");
+  }
+
+  const extraVsSource = validateExtraRootKeysAgainstSource(sourceProducts, EXTRA_SOURCE_PRODUCTS);
+  await log(`Extra vs source root id/sku collisions: ${extraVsSource.length}`);
+  for (const error of extraVsSource.slice(0, 50)) {
+    await log(`  - ${error}`);
+  }
+  if (extraVsSource.length > 0) {
+    throw new Error("Extra catalog collides with source (root id or root sku).");
+  }
+
+  await log("Reading reference files.");
+  const categories = await readJson(categoriesPath, []);
+  const productTypes = await readJson(productTypesPath, []);
+  const attributes = await readJson(attributesPath, []);
+  await log(`Loaded categories: ${categories.length}`);
+  await log(`Loaded product types: ${productTypes.length}`);
+  await log(`Loaded product type attributes: ${attributes.length}`);
+
+  await log("Preparing target files for clean export.");
+  await emptyTargetFileIfExists(productsPath);
+  await emptyTargetFileIfExists(variantsPath);
+
+  const combinedSourceProducts = sourceProducts.concat(EXTRA_SOURCE_PRODUCTS);
+  await log(
+    `Converting to target_json format (${sourceProducts.length} from source + ${EXTRA_SOURCE_PRODUCTS.length} extra).`,
+  );
+  const result = buildTargets(combinedSourceProducts, categories, productTypes);
+  await log(`Products converted: ${result.products.length}`);
+  await log(`Variant groups converted: ${result.variantGroups.length}`);
+
+  await log(`Writing ${productsPath}`);
+  await writeJson(productsPath, result.products);
+  await log(`Writing ${variantsPath}`);
+  await writeJson(variantsPath, result.variantGroups);
+
+  const sourceHashAfter = await sha256(sourcePath);
+  if (sourceHashBefore !== sourceHashAfter) {
+    throw new Error("source.json changed during conversion.");
+  }
+  await log("Confirmed source.json was not modified.");
+  await log("Convert completed successfully.");
+}
+
+main().catch(async (error) => {
+  const message = `Convert failed: ${error.message}`;
+  if (logPath) {
+    await log(message);
+  } else {
+    console.error(message);
+  }
+  process.exit(1);
+});

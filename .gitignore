@@ -1,0 +1,6 @@
+seed_images
+convert.log
+.DS_Store
+target_json/05_variants.json
+target_json/05_variants
+scrap_tests
